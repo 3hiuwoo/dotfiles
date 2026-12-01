@@ -6,7 +6,7 @@ servers. The OS is detected automatically; there is nothing to choose.
 | | macOS | Linux |
 | --- | --- | --- |
 | Shell | zsh | Bash (login shell is never changed) |
-| Config synced | Everything below | Shell, Git/Delta, Vim, Bat/Eza themes, gh, Lazygit, uv, Conda, SSH aliases |
+| Config synced | Everything below | Shell, Git/Delta, Vim, Bat/Eza themes, gh, Lazygit, uv, Conda |
 | Tools installed | Missing ones only (Homebrew + official installers) | Install missing tools, then upgrade apt packages after applying files; **admin rights required** |
 | Agents (Claude, Codex, skills) | Yes | No |
 | Desktop apps (Ghostty, cmux, Zed, Rectangle, Yazi) | Config only; install the apps yourself | No |
@@ -188,7 +188,7 @@ stops `chezmoi add` from copying keys or credentials into the source.
 | `~/.bashrc.local` | Bash overrides |
 | `~/.vimrc.local` | Vim overrides |
 | `~/.gitconfig.local` | Git identity, `safe.directory`, credential helper |
-| `~/.ssh/config.local` | Extra SSH settings, read before the shared aliases |
+| `~/.ssh/config`, `~/.ssh/config.local` | SSH hosts and aliases (kept local, never synced) |
 | `~/.secrets` | Sourced by zsh if present; includes the Context7 environment variable |
 
 Zed's settings are symlinked to `.tracked/settings.json`, so GUI edits update
@@ -218,9 +218,8 @@ files such as Zed's settings point directly into the repo instead.
 | --- | --- |
 | Zed | Symlinked to `.tracked/settings.json`; GUI edits update the source directly. Keep credentials in `~/.secrets`. |
 | Ghostty, cmux, ccstatusline, other whole files | Overwritten on apply. Copy the change into the source (`chezmoi edit FILE`) to keep it. |
-| Claude `settings.json` | Merged: keys in the shared template win, other local keys survive. |
 | Rectangle | Only the selected keys are written, and only when the shared JSON changes. |
-| `~/.claude.json`, Codex `config.toml` | Not managed; apps own them. |
+| `~/.claude/settings.json`, `~/.claude.json`, Codex `config.toml` | Not managed; apps own them. |
 
 ## Agents (Mac only)
 
@@ -231,17 +230,14 @@ files such as Zed's settings point directly into the repo instead.
   belong to their CLIs, so update them there:
 
   ```sh
-  npx skills update -g    # GitHub sources, including 3hiuwoo/miaa-bibtex
+  npx skills update -g    # GitHub sources
   hf skills update -g     # hf-cli, huggingface-papers
   ```
 
-  A skill that is already a symlink (e.g. into a `~/miaa-bibtex` checkout) is left
+  A skill that is already a symlink (e.g. into a local checkout) is left
   alone. Removing a manifest entry doesn't uninstall the skill.
-- **Claude:** `.chezmoitemplates/claude/settings.json` holds the shared keys, merged
-  into `~/.claude/settings.json`. `~/.claude.json` stays local; it has no
-  user-level MCP servers worth sharing (they come from plugins).
-- **Codex:** only the instruction link and skills are shared. `config.toml`
-  stays local.
+- **Claude & Codex:** only the instruction links and skills are shared.
+  `~/.claude/settings.json`, `~/.claude.json`, and Codex `config.toml` stay local.
 
 ## Plugins and externals
 
@@ -271,8 +267,7 @@ If help tags go missing, run `:helptags ALL` in Vim.
 | `dot_vimrc`, `dot_vim/` | Vim |
 | `dot_gitconfig.tmpl`, `dot_gitignore`, `dot_config/git`, `dot_config/delta` | Git and Delta |
 | `dot_config/*` | bat, cmux, eza, fsh, ghostty, gh (`private_gh`), lazygit, rectangle, uv, yazi, zed, ccstatusline; Starship only where enabled in the package list (currently macOS) |
-| `private_dot_ssh/private_config` | SSH aliases |
-| `dot_agents/`, `private_dot_claude/`, `private_dot_codex/`, `dot_grok/` | Agent instructions, Claude settings merge, Grok completions |
+| `dot_agents/`, `private_dot_claude/`, `private_dot_codex/`, `dot_grok/` | Agent instructions, Grok completions |
 | `.chezmoiexternal.toml`, `dot_vim/.chezmoiexternal.toml` | Plugin clones |
 | `.chezmoidata/`, `.chezmoitemplates/` | Package and skill manifests; shared script snippets |
 | `.chezmoiignore` | What each OS skips |

@@ -111,7 +111,7 @@ target.mkdir(parents=True, exist_ok=True)
     def test_fresh_mac_has_shared_skills_and_no_runtime_state(self):
         self.apply(install=True)
         skills = list((self.home / ".agents/skills").iterdir())
-        self.assertEqual(len(skills), 54)
+        self.assertEqual(len(skills), 41)
         for skill in skills:
             link = self.home / ".claude/skills" / skill.name
             self.assertTrue(link.is_symlink())
@@ -121,42 +121,40 @@ target.mkdir(parents=True, exist_ok=True)
         for name in [".claude/CLAUDE.md", ".codex/AGENTS.md"]:
             self.assertEqual((self.home / name).resolve(),
                              self.home / ".agents/AGENTS.md")
-        self.assertFalse((self.home / ".claude.json").exists())
-        self.assertEqual(self.read_json(".claude/settings.json")["env"]["TZ"],
-                         "America/New_York")
         self.assertTrue((self.home / ".config/ccstatusline/settings.json").is_file())
-        self.assertEqual((self.home / ".claude/settings.json").stat().st_mode & 0o777, 0o600)
-        for name in [".mcp.json", ".claude/mcp.json", ".codex/config.toml",
+        for name in [".claude.json", ".claude/settings.json", ".mcp.json",
+                     ".claude/mcp.json", ".codex/config.toml",
                      ".codex/auth.json", ".claude/plugins", ".claude/skills/synced"]:
             self.assertFalse((self.home / name).exists(), name)
 
     def test_repo_skills_come_from_github_and_hf_skills_from_hf(self):
         self.apply(install=True)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        miaa = [c for c in calls if "3hiuwoo/miaa-bibtex" in c]
-        self.assertEqual(len(miaa), 1)
-        self.assertEqual(len(miaa[0][miaa[0].index("--skill") + 1:-1]), 13)
+        exa = [c for c in calls if "exa-labs/agent-skills" in c]
+        self.assertEqual(len(exa), 1)
+        self.assertEqual(len(exa[0][exa[0].index("--skill") + 1:-1]), 5)
         hf = sorted(c[3] for c in calls if c[0] == "hf")
         self.assertEqual(hf, ["hf-cli", "huggingface-papers"])
         lock = self.read_json(".agents/.skill-lock.json")["skills"]
         self.assertNotIn("hf-cli", lock)
         managed = subprocess.check_output(self.base() + ["managed"], text=True)
-        self.assertNotIn("miaa-bibtex", managed)
+        self.assertNotIn("exa-search", managed)
+        self.assertNotIn(".claude/settings.json", managed)
 
     def test_local_checkout_symlinks_are_left_alone(self):
-        checkout = self.home / "miaa-bibtex/skills/miaa-bibtex-core"
+        checkout = self.home / "local-skills/exa-search"
         checkout.mkdir(parents=True)
         (checkout / "SKILL.md").write_text("local repo skill\n")
-        link = self.home / ".agents/skills/miaa-bibtex-core"
+        link = self.home / ".agents/skills/exa-search"
         link.parent.mkdir(parents=True)
-        link.symlink_to("../../miaa-bibtex/skills/miaa-bibtex-core")
+        link.symlink_to("../../local-skills/exa-search")
         self.apply(install=True)
         self.assertTrue(link.is_symlink())
         self.assertEqual((link / "SKILL.md").read_text(), "local repo skill\n")
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        miaa = next(c for c in calls if "3hiuwoo/miaa-bibtex" in c)
-        self.assertNotIn("miaa-bibtex-core", miaa)
-        self.assertEqual((self.home / ".claude/skills/miaa-bibtex-core").resolve(),
+        exa = next(c for c in calls if "exa-labs/agent-skills" in c)
+        self.assertNotIn("exa-search", exa)
+        self.assertEqual((self.home / ".claude/skills/exa-search").resolve(),
                          checkout)
 
     def test_linux_preserves_local_agents_without_deploying_any(self):
@@ -168,13 +166,14 @@ target.mkdir(parents=True, exist_ok=True)
                      ".config/ccstatusline"]:
             self.assertFalse((self.home / name).exists(), name)
 
-    def test_settings_merge_preserves_secrets_and_local_state_idempotently(self):
-        self.write_json(".claude/settings.json", {
+    def test_local_claude_settings_and_runtime_state_are_untouched(self):
+        settings = self.write_json(".claude/settings.json", {
             "env": {"ANTHROPIC_AUTH_TOKEN": "test-only-token",
-                    "ANTHROPIC_BASE_URL": "http://localhost:9999", "TZ": "bad"},
+                    "ANTHROPIC_BASE_URL": "http://localhost:9999"},
             "enabledPlugins": {"local-only@local": True},
             "machinePreference": {"keep": True},
         })
+        original_settings = settings.read_bytes()
         state = self.write_json(".claude.json", {
             "userID": "test-account", "projects": {"/local/project": {"trusted": True}},
             "mcpServers": {"local": {"type": "http", "url": "http://localhost"}},
@@ -184,25 +183,13 @@ target.mkdir(parents=True, exist_ok=True)
         extra.parent.mkdir(parents=True)
         extra.write_text("cloud skill\n")
         self.apply()
-        settings = self.read_json(".claude/settings.json")
-        self.assertEqual(settings["env"]["ANTHROPIC_AUTH_TOKEN"], "test-only-token")
-        self.assertEqual(settings["env"]["ANTHROPIC_BASE_URL"], "http://localhost:9999")
-        self.assertTrue(settings["enabledPlugins"]["local-only@local"])
-        self.assertEqual(settings["machinePreference"], {"keep": True})
-        self.assertEqual(state.read_bytes(), original_state)
-        first = (self.home / ".claude/settings.json").read_bytes()
-        self.apply()
-        self.assertEqual((self.home / ".claude/settings.json").read_bytes(), first)
+        self.assertEqual(settings.read_bytes(), original_settings)
         self.assertEqual(state.read_bytes(), original_state)
         self.assertEqual(extra.read_text(), "cloud skill\n")
-
-    def test_invalid_existing_settings_are_not_overwritten(self):
-        path = self.home / ".claude/settings.json"
-        path.parent.mkdir()
-        original = '{"unfinished": '
-        path.write_text(original)
-        self.apply(success=False)
-        self.assertEqual(path.read_text(), original)
+        # Even invalid JSON in local settings.json must not fail or be touched.
+        settings.write_text('{"unfinished": ')
+        self.apply()
+        self.assertEqual(settings.read_text(), '{"unfinished": ')
 
     def test_skill_updates_and_registry_are_never_rolled_back(self):
         self.apply(install=True)
@@ -243,7 +230,7 @@ target.mkdir(parents=True, exist_ok=True)
         self.apply(install=True, success=False)
         del self.env["SKILL_TEST_FAIL"]
         self.apply(install=True)
-        self.assertEqual(len(list((self.home / ".agents/skills").iterdir())), 54)
+        self.assertEqual(len(list((self.home / ".agents/skills").iterdir())), 41)
 
     def test_conflicting_claude_skill_is_preserved_before_install(self):
         path = self.home / ".claude/skills/agent-browser/SKILL.md"
@@ -276,7 +263,7 @@ target.mkdir(parents=True, exist_ok=True)
                 self.assertRegex(name, r"^[a-zA-Z0-9_-]+$")
                 names.append(name)
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(names), 52)
+        self.assertEqual(len(names), 39)
         self.assertEqual(data["agent_skills"]["hf"], {"skills": ["hf-cli", "huggingface-papers"]})
 
 
