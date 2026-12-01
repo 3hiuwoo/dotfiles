@@ -144,13 +144,14 @@ class BashTests(unittest.TestCase):
                 ], text=True)
                 self.assertEqual("starship init zsh" in zshrc, expected)
 
-    def test_noninteractive_startup_is_silent_and_has_no_side_effects(self):
+    def test_noninteractive_startup_is_silent_and_only_prepends_user_path(self):
         self.apply()
         (self.home / ".bashrc.local").write_text("echo SHOULD_NOT_RUN\n")
         result = subprocess.run([
             BASH, "--noprofile", "--norc", "-c",
-            'before=$PATH; . "$HOME/.bashrc"; '
-            '[[ $PATH == "$before" && -z ${_CHEZMOI_BASHRC_LOADED:-} ]]',
+            'before=$PATH; . "$HOME/.bashrc"; after=$PATH; . "$HOME/.bashrc"; '
+            '[[ $after == "$HOME/.local/bin:$before" && $PATH == "$after" '
+            '&& -z ${_CHEZMOI_BASHRC_LOADED:-} ]]',
         ], env=self.env, capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
