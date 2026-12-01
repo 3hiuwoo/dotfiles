@@ -19,6 +19,7 @@ if [[ $OSTYPE == darwin* && -d /Applications/Obsidian.app/Contents/MacOS ]]; the
 fi
 {{ if eq .chezmoi.os "darwin" -}}
 [[ -d "$HOME/.qoder-cn/entry" ]] && path=("$HOME/.qoder-cn/entry" "${path[@]}")
+[[ -d "$HOME/.qoder/entry" ]] && path=("$HOME/.qoder/entry" "${path[@]}")
 {{ end }}
 # Machine-specific login settings are deliberately not synced.
 if [[ -r "$HOME/.zprofile.local" ]]; then

@@ -5,9 +5,32 @@
 # With this wrapper, `ccs env PROVIDER` activates the relay profile in the
 # current terminal directly; `ccs-off` restores the previous environment.
 ccs() {
-  case "$1" in
+  local _ccs_arg _ccs_cmd _ccs_skip _ccs_snippet
+  # Help must never be evaluated as shell code; forwarded args after '--' are
+  # not scanned either. Quoted comparisons also bypass zsh global aliases
+  # that attach extra output pipelines to help flags.
+  for _ccs_arg in "$@"; do
+    if [ "$_ccs_arg" = "--" ]; then break; fi
+    if [ "$_ccs_arg" = "-h" ] || [ "$_ccs_arg" = "--help" ]; then
+      command ccs "$@"
+      return $?
+    fi
+  done
+  # Locate the subcommand after any global options (they may take a value).
+  _ccs_cmd=""
+  _ccs_skip=0
+  for _ccs_arg in "$@"; do
+    if [ "$_ccs_skip" = 1 ]; then _ccs_skip=0; continue; fi
+    case "$_ccs_arg" in
+      --config|--secrets|--settings|--tool|--codex-config) _ccs_skip=1 ;;
+      --config=*|--secrets=*|--settings=*|--tool=*|--codex-config=*) ;;
+      --) break ;;
+      -*) ;;
+      *) _ccs_cmd="$_ccs_arg"; break ;;
+    esac
+  done
+  case "$_ccs_cmd" in
     env|activate)
-      local _ccs_snippet
       _ccs_snippet="$(command ccs "$@")" || return $?
       eval "$_ccs_snippet"
       ;;

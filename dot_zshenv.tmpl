@@ -11,6 +11,7 @@ export _ZO_DOCTOR=0
 typeset -U path
 {{ if eq .chezmoi.os "darwin" -}}
 [[ -d "$HOME/.qoder-cn/entry" ]] && path=("$HOME/.qoder-cn/entry" "${path[@]}")
+[[ -d "$HOME/.qoder/entry" ]] && path=("$HOME/.qoder/entry" "${path[@]}")
 {{ end }}
 # Machine-specific non-interactive settings are deliberately not synced.
 if [[ -r "$HOME/.zshenv.local" ]]; then

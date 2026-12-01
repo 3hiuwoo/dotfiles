@@ -93,6 +93,7 @@ alias gc="git commit"
 (( $+commands[codex] )) && alias cx="codex --yolo"
 (( $+commands[kiro-cli] )) && alias kc="kiro-cli --v3"
 (( $+commands[agy] )) && alias ag="agy --dangerously-skip-permissions"
+alias nv="nvitop"
 {{ end -}}
 if (( $+commands[uv] )); then
     alias pip="uv pip"
@@ -105,6 +106,9 @@ if [[ $OSTYPE == darwin* ]]; then
     alias cppcompile='c++ -std=c++11 -stdlib=libc++'
     if [[ -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]]; then
         alias soffice="/Applications/LibreOffice.app/Contents/MacOS/soffice"
+    fi
+    if [[ -d /Applications/Typora.app ]]; then
+        alias typora="open -a Typora"
     fi
 else
     alias cppcompile='c++ -std=c++11'
@@ -139,6 +143,126 @@ function open_command() {
     fi
 }
 
+{{ if eq .chezmoi.os "darwin" -}}
+function _nvitop_ssh_hosts() {
+    emulate -L zsh
+    setopt null_glob
+
+    local root_cfg=${1:-$HOME/.ssh/config}
+    root_cfg=${root_cfg/#\~\//$HOME/}
+    [[ $root_cfg == '~' ]] && root_cfg=$HOME
+    local base_dir=${root_cfg:h}
+    local -a queue=("$root_cfg") hosts=() patterns=()
+    local -A seen_files=() seen_hosts=()
+    local cfg resolved line key rest pat item file
+
+    while (( $#queue )); do
+        cfg=${queue[1]}
+        shift queue
+        cfg=${cfg/#\~\//$HOME/}
+        [[ $cfg == '~' ]] && cfg=$HOME
+        [[ -f $cfg && -r $cfg ]] || continue
+        resolved=${cfg:A}
+        [[ -z ${seen_files[$resolved]} ]] || continue
+        seen_files[$resolved]=1
+
+        while IFS= read -r line || [[ -n $line ]]; do
+            line=${line%$'\r'}
+            line=${line#"${line%%[![:space:]]*}"}
+            [[ -z $line || $line == \#* ]] && continue
+            key=${line%%[[:space:]=]*}
+            rest=${line#"$key"}
+            rest=${rest#"${rest%%[![:space:]=]*}"}
+            case ${(L)key} in
+                include)
+                    patterns=(${(z)rest})
+                    for pat in "${patterns[@]}"; do
+                        pat=${(Q)pat}
+                        pat=${pat/#\~\//$HOME/}
+                        [[ $pat == '~' ]] && pat=$HOME
+                        [[ $pat != /* ]] && pat="$base_dir/$pat"
+                        for file in $~pat(N); do
+                            queue+=("$file")
+                        done
+                    done
+                    ;;
+                host)
+                    for item in ${(z)rest}; do
+                        item=${(Q)item}
+                        [[ -z $item || $item == *[\*\?]* || $item == \!* || $item == -* ]] && continue
+                        if [[ -z ${seen_hosts[$item]} ]]; then
+                            seen_hosts[$item]=1
+                            hosts+=("$item")
+                        fi
+                    done
+                    ;;
+            esac
+        done < "$cfg"
+    done
+
+    (( $#hosts )) && print -r -l -- "${hosts[@]}"
+}
+
+function nvitop() {
+    emulate -L zsh
+
+    # Quote '--help' so the global --help alias defined above does not expand here.
+    if [[ $# -gt 0 && ( $1 == -h || $1 == '--help' ) ]]; then
+        print 'Usage: nvitop [ssh-host] [nvitop-args...]'
+        print 'Open nvitop on a remote SSH host (short alias: nv).'
+        print 'With no host, pick one from ~/.ssh/config using fzf.'
+        return 0
+    fi
+
+    local host=""
+    if [[ $# -gt 0 && $1 == '--' ]]; then
+        shift
+        if [[ $# -gt 0 ]]; then
+            host=$1
+            shift
+        fi
+    elif [[ $# -gt 0 && $1 != -* ]]; then
+        host=$1
+        shift
+    fi
+
+    if [[ -z $host ]]; then
+        local -a hosts=("${(@f)$(_nvitop_ssh_hosts)}")
+        hosts=(${hosts:#})
+        if (( $+commands[fzf] && $#hosts )) && [[ -t 0 && -t 1 ]]; then
+            host=$(print -r -l -- "${hosts[@]}" | command fzf \
+                --height=40% --reverse --prompt='nvitop host> ' \
+                --preview='ssh -G {} 2>/dev/null | grep -E "^(hostname|user|port) "') || return $?
+        else
+            print -u2 'Usage: nvitop <ssh-host> [nvitop-args...]'
+            return 2
+        fi
+    fi
+
+    if [[ -z $host || $host == -* ]]; then
+        print -u2 "Invalid SSH host: $host"
+        return 2
+    fi
+
+    local quoted_args="" arg
+    for arg in "$@"; do
+        quoted_args+=" ${(qq)arg}"
+    done
+
+    local remote_cmd='PATH="$HOME/.local/bin:$PATH"; '
+    remote_cmd+='for _d in ${CONDA_HOME:+"$CONDA_HOME/bin"} "$HOME/miniforge3/bin" "$HOME/miniconda3/bin" "$HOME/anaconda3/bin"; do '
+    remote_cmd+='[ -x "$_d/nvitop" ] && { PATH="$_d:$PATH"; break; }; done; '
+    remote_cmd+="if command -v nvitop >/dev/null 2>&1; then exec nvitop${quoted_args}; "
+    remote_cmd+="elif command -v uvx >/dev/null 2>&1; then exec uvx nvitop${quoted_args}; "
+    remote_cmd+='else printf "nvitop not found on %s (and uvx is unavailable)\n" "$(hostname -s 2>/dev/null || hostname)" >&2; exit 127; fi'
+
+    local -a ssh_opts=()
+    [[ -t 0 && -t 1 ]] && ssh_opts+=(-t)
+
+    # Call ssh without `command` so terminal wrappers (e.g. Ghostty ssh-terminfo) apply.
+    ssh "${ssh_opts[@]}" "$host" "$remote_cmd"
+}
+{{ end }}
 # Plugins and prompt ----------------------------------------------------------
 # Plugins are Git clones managed by .chezmoiexternal.toml; caches stay local.
 if [[ -r "$HOME/.zsh/fsh/fast-syntax-highlighting.plugin.zsh" ]]; then
@@ -200,6 +324,7 @@ if (( $+commands[ccs] )) && [[ -r "$HOME/.zsh/ccs-init.zsh" ]]; then
     source "$HOME/.zsh/ccs-init.zsh"
 fi
 [[ -d "$HOME/.qoder-cn/entry" ]] && path=("$HOME/.qoder-cn/entry" "${path[@]}")
+[[ -d "$HOME/.qoder/entry" ]] && path=("$HOME/.qoder/entry" "${path[@]}")
 {{ end }}
 # Machine-specific interactive overrides are deliberately not synced.
 if [[ -r "$HOME/.zshrc.local" ]]; then

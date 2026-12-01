@@ -1,0 +1,44 @@
+#compdef nvitop nv
+
+_nvitop() {
+    local -a hosts
+
+    if (( CURRENT == 2 || (CURRENT == 3 && ${words[2]:-} == '--') )); then
+        if [[ $PREFIX == *@* ]]; then
+            _ssh_hosts
+            return
+        fi
+
+        if (( $+functions[_nvitop_ssh_hosts] )); then
+            hosts=("${(@f)$(_nvitop_ssh_hosts)}")
+            hosts=(${hosts:#})
+        fi
+
+        if (( $#hosts )); then
+            _wanted hosts expl 'remote ssh host' compadd -a hosts
+            return
+        fi
+
+        _ssh_hosts
+        return
+    fi
+
+    _arguments -S \
+        '(-h --help)'{-h,--help}'[Show nvitop help message]' \
+        '(-v --version)'{-v,--version}'[Show nvitop version]' \
+        '(-1 --once)'{-1,--once}'[Report status once and exit]' \
+        '(-m --monitor)'{-m,--monitor}'[Run as a resource monitor]:mode:(auto full compact)' \
+        '--interval[Refresh interval in seconds]:seconds:' \
+        '--ascii[Use ASCII characters only]' \
+        '--no-unicode[Use ASCII characters only]' \
+        '--colorful[Use colorful gradient output]' \
+        '--light[Use light theme]' \
+        '--force-color[Force colorized output]' \
+        '(-o --only)'{-o,--only}'[Only show specified devices]:device indices:' \
+        '(-oc --only-compute)'{-oc,--only-compute}'[Only show compute processes]' \
+        '(-og --only-graphics)'{-og,--only-graphics}'[Only show graphics processes]' \
+        '(-U --user)'{-U,--user}'[Only show processes of specified users]:users:' \
+        '(-p --pid)'{-p,--pid}'[Only show specified PIDs]:pids:'
+}
+
+_nvitop "$@"
