@@ -216,6 +216,33 @@ class BashTests(unittest.TestCase):
         self.assertIn("alias pip='uv pip'", output)
         self.assertIn("TOOLS_OK", output)
 
+    def test_myjobs_classifies_screen_jobs_unmanaged_gpus_and_controllers(self):
+        self.stub("ps", "\n".join([
+            "printf '%s\\n' \\",
+            "  '100 1 60 SCREEN -dmS train_run' \\",
+            "  '101 100 50 env CUDA_VISIBLE_DEVICES=1 python train.py' \\",
+            "  '200 1 40 SCREEN -dmS queued_run' \\",
+            "  '201 200 30 env CUDA_VISIBLE_DEVICES=2 bash -c run' \\",
+            "  '202 201 10 sleep 30' \\",
+            "  '300 1 20 python stray.py' \\",
+            "  '400 1 10 python queue_manager.py'",
+        ]))
+        self.stub("nvidia-smi", "\n".join([
+            'case "$*" in',
+            '  *--query-gpu=*) printf "1, GPU-AAA\\n2, GPU-BBB\\n" ;;',
+            '  *--query-compute-apps=*) printf "101, GPU-AAA\\n300, GPU-BBB\\n" ;;',
+            'esac',
+        ]))
+        self.apply()
+        output = self.interactive('USER=tester myjobs && printf "MYJOBS_OK\\n"')
+        self.assertRegex(output, r"train_run\s+RUNNING\s+1\s+1\s+2\s+100")
+        self.assertRegex(output, r"queued_run\s+WAITING\*\s+2\s+-\s+3\s+200")
+        self.assertIn("Other GPU processes:", output)
+        self.assertRegex(output, r"PID 300\s+GPU 2\s+python stray\.py")
+        self.assertIn("Controllers:", output)
+        self.assertRegex(output, r"PID 400\s+python queue_manager\.py")
+        self.assertIn("MYJOBS_OK", output)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

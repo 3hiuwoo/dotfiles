@@ -143,6 +143,161 @@ mkcd() {
     command mkdir -p -- "$1" && cd -- "$1"
 }
 
+# Summarize screen-managed GPU jobs, unmanaged CUDA processes, and queue controllers.
+myjobs() {
+    local user="${1:-$USER}"
+
+    declare -A parent
+    declare -A children
+    declare -A args
+    declare -A age
+    declare -A gpu_of_pid
+    declare -A uuid_to_index
+    declare -A claimed
+
+    local pid ppid etimes cmd
+    local idx uuid
+
+    while read -r pid ppid etimes cmd; do
+        parent["$pid"]="$ppid"
+        age["$pid"]="$etimes"
+        args["$pid"]="$cmd"
+        children["$ppid"]+="${children[$ppid]:+ }$pid"
+    done < <(
+        ps -u "$user" -o pid=,ppid=,etimes=,args=
+    )
+
+    while IFS='|' read -r idx uuid; do
+        uuid_to_index["$uuid"]="$idx"
+    done < <(
+        nvidia-smi \
+            --query-gpu=index,uuid \
+            --format=csv,noheader 2>/dev/null |
+        awk -F', *' '{ print $1 "|" $2 }'
+    )
+
+    while IFS='|' read -r pid uuid; do
+        idx="${uuid_to_index[$uuid]:-?}"
+
+        if [[ -z "${gpu_of_pid[$pid]:-}" ]]; then
+            gpu_of_pid["$pid"]="$idx"
+        elif [[ ",${gpu_of_pid[$pid]}," != *",$idx,"* ]]; then
+            gpu_of_pid["$pid"]+=",${idx}"
+        fi
+    done < <(
+        nvidia-smi \
+            --query-compute-apps=pid,gpu_uuid \
+            --format=csv,noheader 2>/dev/null |
+        awk -F', *' '{ print $1 "|" $2 }'
+    )
+
+    printf "%-48s %-10s %-8s %-8s %-7s %s\n" \
+        "JOB" "STATE" "TARGET" "ACTIVE" "PROCS" "ROOT_PID"
+    printf '%s\n' \
+        "----------------------------------------------------------------------------------------------------"
+
+    local root root_cmd job
+    local current child
+    local target active state
+    local has_sleep
+    local -a stack members
+
+    for root in "${!args[@]}"; do
+        root_cmd="${args[$root]}"
+
+        if [[ "$root_cmd" =~ (SCREEN|screen)[[:space:]]+-dmS[[:space:]]+([^[:space:]]+) ]]; then
+            job="${BASH_REMATCH[2]}"
+
+            stack=("$root")
+            members=()
+
+            while ((${#stack[@]})); do
+                local last=$(( ${#stack[@]} - 1 ))
+                current="${stack[$last]}"
+                unset 'stack[$last]'
+
+                members+=("$current")
+                claimed["$current"]=1
+
+                for child in ${children[$current]:-}; do
+                    stack+=("$child")
+                done
+            done
+
+            target=""
+            active=""
+            has_sleep=0
+
+            for pid in "${members[@]}"; do
+                cmd="${args[$pid]:-}"
+
+                if [[ "$cmd" =~ CUDA_VISIBLE_DEVICES=([^[:space:]]+) ]]; then
+                    target="${BASH_REMATCH[1]}"
+                fi
+
+                if [[ -n "${gpu_of_pid[$pid]:-}" ]]; then
+                    IFS=',' read -ra _gpus <<< "${gpu_of_pid[$pid]}"
+
+                    for idx in "${_gpus[@]}"; do
+                        if [[ -z "$active" ]]; then
+                            active="$idx"
+                        elif [[ ",$active," != *",$idx,"* ]]; then
+                            active+=",${idx}"
+                        fi
+                    done
+                fi
+
+                if [[ "$cmd" =~ ^sleep[[:space:]] ]]; then
+                    has_sleep=1
+                fi
+            done
+
+            if [[ -n "$active" ]]; then
+                state="RUNNING"
+            elif (( has_sleep )) && [[ -n "$target" ]]; then
+                state="WAITING*"
+            else
+                state="NO_GPU"
+            fi
+
+            printf "%-48.48s %-10s %-8s %-8s %-7s %s\n" \
+                "$job" \
+                "$state" \
+                "${target:--}" \
+                "${active:--}" \
+                "${#members[@]}" \
+                "$root"
+        fi
+    done
+
+    local unmanaged_header=0
+    for pid in "${!gpu_of_pid[@]}"; do
+        [[ -z "${args[$pid]:-}" ]] && continue
+        [[ -n "${claimed[$pid]:-}" ]] && continue
+
+        if (( unmanaged_header == 0 )); then
+            printf '\nOther GPU processes:\n'
+            unmanaged_header=1
+        fi
+
+        printf "  PID %-8s GPU %-6s %s\n" \
+            "$pid" "${gpu_of_pid[$pid]}" "${args[$pid]}"
+    done
+
+    local manager_header=0
+    for pid in "${!args[@]}"; do
+        if [[ "${args[$pid]}" == *"queue_manager.py"* ]]; then
+            if (( manager_header == 0 )); then
+                printf '\nControllers:\n'
+                manager_header=1
+            fi
+
+            printf "  PID %-8s %s\n" \
+                "$pid" "${args[$pid]}"
+        fi
+    done
+}
+
 # Match the vi editing mode used in the Mac's zsh, with familiar insert bindings.
 set -o vi
 bind 'set completion-ignore-case on'
