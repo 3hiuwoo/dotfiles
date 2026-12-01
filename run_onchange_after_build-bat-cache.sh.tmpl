@@ -9,8 +9,8 @@ if command -v bat >/dev/null 2>&1; then
 elif command -v batcat >/dev/null 2>&1; then
     bat_command=batcat
 else
-    printf '%s\n' 'Bat is required to build the Delta theme cache; install bat and rerun chezmoi apply.' >&2
-    exit 1
+    printf '%s\n' 'Skipping Bat theme cache build: bat is not installed.'
+    exit 0
 fi
 
 # Delta reads the XDG cache path on both macOS and Linux, independently of

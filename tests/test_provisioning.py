@@ -793,6 +793,23 @@ printf 'echo "installer ran: SHELL=$SHELL $*" >> "$AUDIT_LOG"\n' > "$out"''')
         names = {item["name"] for item in packages["darwin"]["brews"]}
         self.assertFalse(names & {"ghostty", "zed", "rectangle", "font-fira-code-nerd-font"})
 
+    def test_build_bat_cache_skips_when_bat_is_absent(self):
+        base = self.base("linux", [])
+        template = SOURCE / "run_onchange_after_build-bat-cache.sh.tmpl"
+        script = subprocess.run(base + ["execute-template", "--file", str(template)],
+                                capture_output=True, text=True, check=True).stdout
+        # Strip host PATH entries (like /opt/homebrew/bin) to simulate a no-bat server.
+        env = dict(self.env, PATH=str(self.bin))
+        result = subprocess.run(["/bin/sh", "-c", script.replace("/opt/homebrew/bin", "/nonexistent")],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Skipping Bat theme cache build", result.stdout)
+        # When batcat is present, cache build runs cleanly.
+        self.stub("batcat", 'printf "batcat %s\\n" "$*" >> "$AUDIT_LOG"')
+        result = subprocess.run(["/bin/sh", "-c", script.replace("/opt/homebrew/bin", "/nonexistent")],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batcat cache --build", self.calls())
 
 
 if __name__ == "__main__":
